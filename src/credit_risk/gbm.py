@@ -22,7 +22,7 @@ class GBMModel:
     def __init__(self, spec: FeatureSpec = SYNTHETIC_SPEC, **params):
         self.spec = spec
         defaults = dict(
-            n_estimators=300,
+            n_estimators=400,
             max_depth=4,
             learning_rate=0.05,
             subsample=0.9,

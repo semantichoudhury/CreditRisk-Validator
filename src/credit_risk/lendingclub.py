@@ -33,9 +33,12 @@ from .config import LENDING_CLUB_CANDIDATES, LENDING_CLUB_SPEC
 # Raw columns we read (subset of the ~150 Lending Club ships). Only those that
 # exist in the file are actually used.
 _RAW_COLUMNS = [
-    "loan_amnt", "funded_amnt", "term", "int_rate", "grade", "emp_length",
+    "loan_amnt", "funded_amnt", "term", "int_rate", "grade", "sub_grade", "emp_length",
     "home_ownership", "annual_inc", "purpose", "dti", "delinq_2yrs",
     "revol_util", "open_acc", "earliest_cr_line", "issue_d", "loan_status",
+    # richer origination-time predictors (used only if present in the file)
+    "fico_range_low", "fico_range_high", "installment", "mort_acc", "pub_rec",
+    "pub_rec_bankruptcies", "total_acc", "verification_status", "application_type",
 ]
 
 _GOOD_STATUS = {"Fully Paid", "Does not meet the credit policy. Status:Fully Paid"}
@@ -63,6 +66,13 @@ def find_lending_club_file(data_dir: Path) -> Path | None:
         if candidate.exists():
             return candidate
     return None
+
+
+def _col(resolved: pd.DataFrame, name: str, default) -> pd.Series:
+    """Return column *name* as a Series, or a constant-*default* Series if absent."""
+    if name in resolved.columns:
+        return resolved[name]
+    return pd.Series(default, index=resolved.index)
 
 
 def _parse_term(s: pd.Series) -> pd.Series:
@@ -140,14 +150,29 @@ def load_lending_club(path, sample_size: int | None = 150_000, random_state: int
     else:
         df["credit_history_length"] = np.nan
 
+    # Richer origination-time predictors (only used if present in the file).
+    if {"fico_range_low", "fico_range_high"} <= set(usecols):
+        df["fico"] = (pd.to_numeric(resolved["fico_range_low"], errors="coerce")
+                      + pd.to_numeric(resolved["fico_range_high"], errors="coerce")) / 2
+    else:
+        df["fico"] = np.nan
+    df["installment"] = pd.to_numeric(resolved.get("installment", np.nan), errors="coerce")
+    df["mort_acc"] = pd.to_numeric(resolved.get("mort_acc", np.nan), errors="coerce")
+    df["pub_rec"] = pd.to_numeric(resolved.get("pub_rec", np.nan), errors="coerce")
+    df["pub_rec_bankruptcies"] = pd.to_numeric(resolved.get("pub_rec_bankruptcies", np.nan), errors="coerce")
+    df["total_acc"] = pd.to_numeric(resolved.get("total_acc", np.nan), errors="coerce")
+
     # Categoricals.
-    home = resolved.get("home_ownership", "OTHER").astype(str).str.upper()
+    home = _col(resolved, "home_ownership", "OTHER").astype(str).str.upper()
     df["home_ownership"] = home.where(home.isin(["RENT", "MORTGAGE", "OWN"]), "OTHER")
-    df["purpose"] = resolved.get("purpose", "other").astype(str)
+    df["purpose"] = _col(resolved, "purpose", "other").astype(str)
+    df["sub_grade"] = _col(resolved, "sub_grade", "unknown").astype(str)
+    df["verification_status"] = _col(resolved, "verification_status", "unknown").astype(str)
+    df["application_type"] = _col(resolved, "application_type", "unknown").astype(str)
 
     # IFRS 9 fields.
-    df["ead"] = pd.to_numeric(resolved.get("funded_amnt", resolved["loan_amnt"]), errors="coerce")
-    grade = resolved.get("grade", pd.Series("C", index=resolved.index)).astype(str).str.upper()
+    df["ead"] = pd.to_numeric(_col(resolved, "funded_amnt", resolved["loan_amnt"]), errors="coerce")
+    grade = _col(resolved, "grade", "C").astype(str).str.upper()
     df["origination_pd"] = grade.map(_GRADE_PD).fillna(0.13)
     df["days_past_due"] = resolved["loan_status"].map(_STATUS_DPD).fillna(0).astype(int)
 
@@ -159,4 +184,7 @@ def load_lending_club(path, sample_size: int | None = 150_000, random_state: int
     df = df.dropna(subset=critical)
     numeric_cols = LENDING_CLUB_SPEC.numeric
     df[numeric_cols] = df[numeric_cols].fillna(df[numeric_cols].median())
+    # Safety net: a feature entirely absent from this file version (all-NaN,
+    # so no median) must not break quantile binning downstream.
+    df[numeric_cols] = df[numeric_cols].fillna(0)
     return df.reset_index(drop=True)

@@ -61,22 +61,30 @@ Kaggle file into `data/` (see [Using real data](#using-real-lending-club-data)).
 
 | Model | AUROC | Gini | KS |
 |---|---|---|---|
-| Scorecard (Logistic) | 0.699 | 0.399 | 0.290 |
-| XGBoost (challenger) | **0.711** | **0.422** | **0.307** |
+| Scorecard (Logistic) | 0.707 | 0.415 | 0.304 |
+| XGBoost (challenger) | **0.716** | **0.433** | **0.314** |
 
 *On real loans XGBoost edges out the linear scorecard — the classic
-performance-vs-interpretability trade-off, quantified. Discrimination (AUROC ≈ 0.70)
-is in the expected range for a Lending Club book with origination-time features;
-PSI(train, test) = 0.0004 indicates a stable model (< 0.10).*
+performance-vs-interpretability trade-off, quantified. Discrimination (AUROC ≈ 0.71)
+is in the expected range for a Lending Club **origination** scorecard;
+PSI(train, test) = 0.0006 indicates a stable model (< 0.10).*
+
+> **On not chasing a fake AUROC.** The model uses only **origination-time**
+> predictors (FICO, sub-grade, DTI, utilisation, etc.). Lending Club's
+> post-origination fields (payments, recoveries, outstanding principal) would
+> push AUROC past 0.95 — but that is **target leakage** and worthless in
+> production, so they are deliberately excluded. ~0.71 is the honest ceiling for
+> this feature set; FICO adds little on top of the risk-priced interest rate
+> (multicollinearity).
 
 **IFRS 9 ECL by stage:**
 
 | Stage | Loans | EAD | ECL | Coverage |
 |---|---|---|---|---|
-| Stage 1 (12-month ECL) | 48,791 | $586.3M | $19.7M | 3.4% |
-| Stage 2 (lifetime ECL) | 71,143 | $1,106.7M | $196.1M | 17.7% |
+| Stage 1 (12-month ECL) | 49,972 | $612.0M | $19.9M | 3.3% |
+| Stage 2 (lifetime ECL) | 69,962 | $1,081.0M | $192.2M | 17.8% |
 | Stage 3 (credit-impaired) | 30,065 | $468.1M | $182.7M | 39.0% |
-| **Total** | **149,999** | **$2,161.2M** | **$398.6M** | **18.4%** |
+| **Total** | **149,999** | **$2,161.2M** | **$394.8M** | **18.3%** |
 
 > Runs out-of-the-box on a documented synthetic portfolio (AUROC ≈ 0.85 by
 > construction) and switches to Lending Club automatically when the Kaggle file

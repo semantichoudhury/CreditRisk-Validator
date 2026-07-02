@@ -67,10 +67,19 @@ SYNTHETIC_SPEC = FeatureSpec(
     categorical=["home_ownership", "purpose"],
 )
 
-# Lending Club exposes the same drivers except borrower age (not in the data).
+# Lending Club exposes the same core drivers (minus borrower age) plus a set of
+# richer *origination-time* predictors — most importantly the FICO score and
+# LendingClub's own sub-grade. Post-origination fields (payments, recoveries,
+# outstanding principal) are deliberately EXCLUDED to avoid target leakage.
 LENDING_CLUB_SPEC = FeatureSpec(
-    numeric=[f for f in SYNTHETIC_SPEC.numeric if f != "age"],
-    categorical=["home_ownership", "purpose"],
+    numeric=[
+        "annual_income", "employment_length", "loan_amount", "loan_term",
+        "interest_rate", "dti", "revolving_utilization", "num_delinquencies_2yr",
+        "credit_history_length", "num_open_accounts",
+        # richer origination-time predictors
+        "fico", "installment", "mort_acc", "pub_rec", "pub_rec_bankruptcies", "total_acc",
+    ],
+    categorical=["home_ownership", "purpose", "sub_grade", "verification_status", "application_type"],
 )
 
 # Backwards-compatible module-level defaults (synthetic).
