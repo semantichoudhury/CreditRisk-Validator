@@ -1,0 +1,162 @@
+"""
+Lending Club data adapter.
+
+Turns a raw Lending Club export (the Kaggle ``accepted_2007_to_2018Q4`` file, or
+any equivalent ``loan.csv``) into the tidy schema the pipeline expects, and
+derives the fields IFRS 9 needs that Lending Club doesn't ship directly.
+
+What we map
+-----------
+* **Target** from ``loan_status``: Fully Paid → 0, Charged Off / Default → 1.
+  Unresolved statuses (Current, Late, …) are dropped from PD training.
+* **Model features** – income, DTI, revolving utilisation, delinquencies, open
+  accounts, credit-history length (issue date − earliest credit line), plus
+  amount / term / rate and home ownership / purpose.
+* **EAD** ← ``funded_amnt`` (exposure at origination).
+* **Origination PD** ← the loan ``grade``, mapped to its historical default
+  rate — a real, observable proxy that drives the IFRS 9 SICR relative test.
+* **Days past due** ← a proxy derived from ``loan_status`` for staging backstops.
+
+Messy raw fields (``" 36 months"``, ``"13.56%"``, ``"10+ years"``, ``"Dec-2015"``)
+are parsed defensively; rows missing critical fields are dropped.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .config import LENDING_CLUB_CANDIDATES, LENDING_CLUB_SPEC
+
+# Raw columns we read (subset of the ~150 Lending Club ships). Only those that
+# exist in the file are actually used.
+_RAW_COLUMNS = [
+    "loan_amnt", "funded_amnt", "term", "int_rate", "grade", "emp_length",
+    "home_ownership", "annual_inc", "purpose", "dti", "delinq_2yrs",
+    "revol_util", "open_acc", "earliest_cr_line", "issue_d", "loan_status",
+]
+
+_GOOD_STATUS = {"Fully Paid", "Does not meet the credit policy. Status:Fully Paid"}
+_BAD_STATUS = {
+    "Charged Off", "Default", "Does not meet the credit policy. Status:Charged Off",
+}
+
+# Historical Lending Club default rate by grade -> origination PD proxy.
+_GRADE_PD = {"A": 0.03, "B": 0.07, "C": 0.13, "D": 0.20, "E": 0.28, "F": 0.35, "G": 0.42}
+
+# loan_status -> days-past-due proxy for IFRS 9 staging backstops.
+_STATUS_DPD = {
+    "Fully Paid": 0, "Current": 0, "Issued": 0,
+    "In Grace Period": 15, "Late (16-30 days)": 25, "Late (31-120 days)": 60,
+    "Default": 90, "Charged Off": 120,
+    "Does not meet the credit policy. Status:Fully Paid": 0,
+    "Does not meet the credit policy. Status:Charged Off": 120,
+}
+
+
+def find_lending_club_file(data_dir: Path) -> Path | None:
+    """Return the first recognised Lending Club file in *data_dir*, if any."""
+    for name in LENDING_CLUB_CANDIDATES:
+        candidate = data_dir / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _parse_term(s: pd.Series) -> pd.Series:
+    return pd.to_numeric(s.astype(str).str.extract(r"(\d+)", expand=False), errors="coerce")
+
+
+def _parse_percent(s: pd.Series) -> pd.Series:
+    return pd.to_numeric(s.astype(str).str.replace("%", "", regex=False).str.strip(), errors="coerce")
+
+
+def _parse_emp_length(s: pd.Series) -> pd.Series:
+    txt = s.astype(str)
+    years = txt.str.extract(r"(\d+)", expand=False)
+    years = pd.to_numeric(years, errors="coerce")
+    years = years.mask(txt.str.contains("< 1", na=False), 0.0)
+    return years
+
+
+def _parse_credit_date(s: pd.Series) -> pd.Series:
+    # Lending Club uses "Dec-2015" or occasionally "Dec-15".
+    parsed = pd.to_datetime(s, format="%b-%Y", errors="coerce")
+    missing = parsed.isna()
+    if missing.any():
+        parsed.loc[missing] = pd.to_datetime(s[missing], format="%b-%y", errors="coerce")
+    return parsed
+
+
+def load_lending_club(path, sample_size: int | None = 150_000, random_state: int = 42) -> pd.DataFrame:
+    """Load and clean a Lending Club file into the pipeline schema.
+
+    Only resolved loans (Fully Paid / Charged Off / Default) are kept, since
+    those are the loans with a known 12-month-style outcome for PD training.
+    """
+    if isinstance(path, (str, Path)):
+        # Real file: peek the header so we only read the columns we need — the
+        # Kaggle export is ~2 GB with 150 columns.
+        path = Path(path)
+        name = path.name
+        usecols = [c for c in _RAW_COLUMNS if c in pd.read_csv(path, nrows=0).columns]
+        raw = pd.read_csv(path, usecols=usecols, low_memory=False)
+    else:
+        # File-like object (e.g. StringIO in tests): read once, then select.
+        name = getattr(path, "name", "input")
+        raw = pd.read_csv(path, low_memory=False)
+        usecols = [c for c in _RAW_COLUMNS if c in raw.columns]
+        raw = raw[usecols]
+
+    missing_required = {"loan_amnt", "term", "int_rate", "annual_inc", "loan_status"} - set(usecols)
+    if missing_required:
+        raise ValueError(f"{name} is missing required columns: {sorted(missing_required)}")
+
+    # Keep only resolved loans and build the binary target.
+    status = raw["loan_status"].astype(str)
+    resolved = raw[status.isin(_GOOD_STATUS | _BAD_STATUS)].copy()
+    resolved["default"] = resolved["loan_status"].isin(_BAD_STATUS).astype(int)
+
+    if sample_size and len(resolved) > sample_size:
+        resolved = resolved.sample(sample_size, random_state=random_state)
+
+    df = pd.DataFrame(index=resolved.index)
+    df["annual_income"] = pd.to_numeric(resolved["annual_inc"], errors="coerce")
+    df["loan_amount"] = pd.to_numeric(resolved["loan_amnt"], errors="coerce")
+    df["loan_term"] = _parse_term(resolved["term"])
+    df["interest_rate"] = _parse_percent(resolved["int_rate"])
+    df["dti"] = pd.to_numeric(resolved.get("dti"), errors="coerce")
+    df["revolving_utilization"] = _parse_percent(resolved.get("revol_util", np.nan)) / 100.0
+    df["num_delinquencies_2yr"] = pd.to_numeric(resolved.get("delinq_2yrs", 0), errors="coerce").fillna(0)
+    df["num_open_accounts"] = pd.to_numeric(resolved.get("open_acc", np.nan), errors="coerce")
+    df["employment_length"] = _parse_emp_length(resolved.get("emp_length", np.nan))
+
+    # Credit-history length in years = issue date - earliest credit line.
+    if {"earliest_cr_line", "issue_d"} <= set(usecols):
+        hist = (_parse_credit_date(resolved["issue_d"]) - _parse_credit_date(resolved["earliest_cr_line"]))
+        df["credit_history_length"] = (hist.dt.days / 365.25).clip(lower=0)
+    else:
+        df["credit_history_length"] = np.nan
+
+    # Categoricals.
+    home = resolved.get("home_ownership", "OTHER").astype(str).str.upper()
+    df["home_ownership"] = home.where(home.isin(["RENT", "MORTGAGE", "OWN"]), "OTHER")
+    df["purpose"] = resolved.get("purpose", "other").astype(str)
+
+    # IFRS 9 fields.
+    df["ead"] = pd.to_numeric(resolved.get("funded_amnt", resolved["loan_amnt"]), errors="coerce")
+    grade = resolved.get("grade", pd.Series("C", index=resolved.index)).astype(str).str.upper()
+    df["origination_pd"] = grade.map(_GRADE_PD).fillna(0.13)
+    df["days_past_due"] = resolved["loan_status"].map(_STATUS_DPD).fillna(0).astype(int)
+
+    df["default"] = resolved["default"].to_numpy()
+
+    # Impute remaining numeric gaps with the median; drop rows still lacking a
+    # critical field, then reset to a clean RangeIndex.
+    critical = ["annual_income", "loan_amount", "loan_term", "interest_rate", "ead"]
+    df = df.dropna(subset=critical)
+    numeric_cols = LENDING_CLUB_SPEC.numeric
+    df[numeric_cols] = df[numeric_cols].fillna(df[numeric_cols].median())
+    return df.reset_index(drop=True)

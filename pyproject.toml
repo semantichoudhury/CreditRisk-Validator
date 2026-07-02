@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "credit-risk-model"
+version = "1.0.0"
+description = "End-to-end retail credit-risk toolkit: WoE/IV PD scorecard, XGBoost challenger, and IFRS 9 three-stage ECL, with a Streamlit dashboard."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Chenxi Zhao", email = "cz3291@nyu.edu" }]
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "scikit-learn>=1.4",
+    "scipy>=1.11",
+    "xgboost>=2.0",
+    "streamlit>=1.30",
+    "plotly>=5.18",
+    "matplotlib>=3.8",
+    "joblib>=1.3",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-dir]
+"" = "src"

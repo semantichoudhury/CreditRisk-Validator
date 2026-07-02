@@ -1,0 +1,25 @@
+# Data (large / downloaded — regenerate or re-download)
+data/*.csv
+data/*.csv.gz
+!data/.gitkeep
+
+# Trained artifacts and generated reports
+models/*.joblib
+models/*.json
+reports/*.csv
+reports/*.json
+reports/figures/*.png
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
