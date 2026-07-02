@@ -143,12 +143,19 @@ def load_lending_club(path, sample_size: int | None = 150_000, random_state: int
     df["num_open_accounts"] = pd.to_numeric(resolved.get("open_acc", np.nan), errors="coerce")
     df["employment_length"] = _parse_emp_length(resolved.get("emp_length", np.nan))
 
-    # Credit-history length in years = issue date - earliest credit line.
-    if {"earliest_cr_line", "issue_d"} <= set(usecols):
-        hist = (_parse_credit_date(resolved["issue_d"]) - _parse_credit_date(resolved["earliest_cr_line"]))
-        df["credit_history_length"] = (hist.dt.days / 365.25).clip(lower=0)
+    # Credit-history length in years = issue date - earliest credit line;
+    # issue year doubles as the origination vintage for out-of-time validation.
+    if "issue_d" in usecols:
+        issued = _parse_credit_date(resolved["issue_d"])
+        df["vintage"] = issued.dt.year
+        if "earliest_cr_line" in usecols:
+            hist = issued - _parse_credit_date(resolved["earliest_cr_line"])
+            df["credit_history_length"] = (hist.dt.days / 365.25).clip(lower=0)
+        else:
+            df["credit_history_length"] = np.nan
     else:
         df["credit_history_length"] = np.nan
+        df["vintage"] = np.nan
 
     # Richer origination-time predictors (only used if present in the file).
     if {"fico_range_low", "fico_range_high"} <= set(usecols):

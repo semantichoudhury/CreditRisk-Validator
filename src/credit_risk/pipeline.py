@@ -15,7 +15,7 @@ import joblib
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from . import config, ecl, metrics
+from . import config, ecl, explain, metrics, validation
 from .data import generate_portfolio
 from .gbm import GBMModel
 from .scorecard import Scorecard
@@ -33,6 +33,12 @@ class PipelineResult:
     ecl_portfolio: pd.DataFrame            # per-loan ECL detail
     ecl_summary: pd.DataFrame              # aggregated by stage
     spec: config.FeatureSpec
+    # --- validation artifacts ---
+    gains_table: pd.DataFrame
+    calibration: pd.DataFrame
+    masterscale: pd.DataFrame
+    psi_vintage: pd.DataFrame
+    shap_importance: pd.DataFrame
     data: pd.DataFrame = field(repr=False)
 
 
@@ -65,22 +71,38 @@ def run_pipeline(
     gbm_pd_test = gbm.predict_pd(X_test)
 
     # --- Discrimination metrics on the held-out test set ---------------
+    sc_score_test = scorecard.score(Xte_woe)
+    sc_rating_test = scorecard.rating(sc_score_test)
     model_metrics = {
         "scorecard": metrics.evaluate(y_test, sc_pd_test).as_dict(),
         "xgboost": metrics.evaluate(y_test, gbm_pd_test).as_dict(),
-        "psi_train_test": round(
-            metrics.psi(scorecard.predict_pd(Xtr_woe), sc_pd_test), 4
-        ),
+        "psi_train_test": round(metrics.psi(scorecard.predict_pd(Xtr_woe), sc_pd_test), 4),
         "default_rate": round(float(y.mean()), 4),
         "n_train": int(len(X_train)),
         "n_test": int(len(X_test)),
+        # --- validation diagnostics ---
+        "scorecard_ci": {m: validation.bootstrap_metric_ci(y_test, sc_pd_test, m)
+                         for m in ("auroc", "gini", "ks")},
+        "hosmer_lemeshow": validation.hosmer_lemeshow(y_test, sc_pd_test),
+        "out_of_time": validation.out_of_time_validation(df, spec),
     }
+
+    # --- Validation artifacts ------------------------------------------
+    gains = validation.gains_table(y_test, sc_pd_test)
+    calibration = validation.calibration_table(y_test, sc_pd_test)
+    masterscale = validation.rating_masterscale(sc_rating_test, sc_pd_test, y_test)
+    shap_importance = explain.shap_importance(gbm, X_test)
 
     # --- IFRS 9 ECL on the full book (scored by the champion) ----------
     full_woe = encoder.transform(X)
     pd_full = scorecard.predict_pd(full_woe)
     ecl_portfolio = ecl.compute_ecl(df, pd_full)
     ecl_summary = ecl.portfolio_summary(ecl_portfolio)
+
+    psi_vintage = (
+        validation.psi_by_vintage(scorecard.score(full_woe), df["vintage"])
+        if "vintage" in df.columns else pd.DataFrame()
+    )
 
     return PipelineResult(
         encoder=encoder,
@@ -92,6 +114,11 @@ def run_pipeline(
         ecl_portfolio=ecl_portfolio,
         ecl_summary=ecl_summary,
         spec=spec,
+        gains_table=gains,
+        calibration=calibration,
+        masterscale=masterscale,
+        psi_vintage=psi_vintage,
+        shap_importance=shap_importance,
         data=df,
     )
 
@@ -116,6 +143,15 @@ def save_artifacts(result: PipelineResult, models_dir: Path = config.MODELS_DIR,
     result.iv_summary.to_csv(reports_dir / "iv_summary.csv", index=False)
     result.ecl_portfolio.to_csv(config.ECL_CSV, index=False)
     result.ecl_summary.to_csv(reports_dir / "ecl_summary.csv")
+    # Validation artifacts
+    result.gains_table.to_csv(reports_dir / "gains_table.csv", index=False)
+    result.calibration.to_csv(reports_dir / "calibration.csv", index=False)
+    result.masterscale.to_csv(reports_dir / "rating_masterscale.csv", index=False)
+    result.shap_importance.to_csv(reports_dir / "shap_importance.csv", index=False)
+    if not result.psi_vintage.empty:
+        result.psi_vintage.to_csv(reports_dir / "psi_by_vintage.csv", index=False)
+    from .report import write_validation_report
+    write_validation_report(result, reports_dir / "validation_report.md")
 
 
 def load_artifacts(models_dir: Path = config.MODELS_DIR):

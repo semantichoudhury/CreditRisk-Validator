@@ -136,6 +136,9 @@ def generate_portfolio(
     # Exposure at default: outstanding balance after partial repayment.
     ead = loan_amount * rng.uniform(0.30, 1.0, n)
 
+    # Origination vintage (year) for out-of-time validation.
+    vintage = rng.choice([2015, 2016, 2017, 2018], n, p=[0.20, 0.25, 0.28, 0.27])
+
     df = pd.DataFrame(
         {
             "age": age.round(0),
@@ -154,6 +157,7 @@ def generate_portfolio(
             "days_past_due": days_past_due,
             "ead": ead.round(2),
             "origination_pd": origination_pd.round(6),
+            "vintage": vintage,
             "default": default,
         }
     )

@@ -30,6 +30,15 @@ def _print_metrics(m: dict) -> None:
         print(f"{name:<12}{s['auroc']:>8.3f}{s['gini']:>8.3f}{s['ks']:>8.3f}")
     print(f"\nDefault rate: {m['default_rate']:.1%}   PSI(train,test): {m['psi_train_test']:.4f}")
 
+    ci = m["scorecard_ci"]["gini"]
+    hl = m["hosmer_lemeshow"]
+    print(f"Scorecard Gini 95% CI: [{ci['ci_low']:.3f}, {ci['ci_high']:.3f}]")
+    print(f"Hosmer-Lemeshow: chi2={hl['statistic']}, p={hl['p_value']} "
+          f"({'well calibrated' if hl['p_value'] > 0.05 else 'recalibrate'})")
+    if (oot := m.get("out_of_time")):
+        print(f"Out-of-time (train {oot['train_years']} -> test {oot['test_year']}): "
+              f"AUROC {oot['auroc']:.3f}, score PSI {oot['score_psi']:.4f}")
+
 
 def _save_figures(result) -> None:
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)

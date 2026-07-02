@@ -1,22 +1,23 @@
 # Credit Risk Modelling — PD Scorecard & IFRS 9 ECL
 
 <p>
+  <a href="https://github.com/chenxi-bot21/credit-risk-model/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/chenxi-bot21/credit-risk-model/actions/workflows/tests.yml/badge.svg"></a>
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
   <img alt="scikit-learn" src="https://img.shields.io/badge/scikit--learn-LR%20scorecard-F7931E?logo=scikitlearn&logoColor=white">
   <img alt="XGBoost" src="https://img.shields.io/badge/XGBoost-challenger-337AB7">
   <img alt="Streamlit" src="https://img.shields.io/badge/Streamlit-dashboard-FF4B4B?logo=streamlit&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-28%20passing-2E4057">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-37%20passing-2E4057">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
 An **end-to-end retail credit-risk pipeline** that takes a loan book from raw
 data all the way to a regulatory impairment number:
 
-1. **Feature engineering** — Weight-of-Evidence (WoE) binning + Information Value (IV).
-2. **PD model** — a transparent **logistic-regression scorecard** (points-to-double-odds scaling) as champion, with an **XGBoost** challenger.
-3. **Validation** — the industry-standard **KS / Gini / AUROC** discrimination metrics, plus **PSI** stability.
+1. **Feature engineering** — Weight-of-Evidence (WoE) binning with **monotonic constraints** + Information Value (IV).
+2. **PD model** — a transparent **logistic-regression scorecard** (points-to-double-odds scaling) as champion, with an **XGBoost** challenger (TreeSHAP explainability).
+3. **Validation** — **KS / Gini / AUROC** with bootstrap CIs, **PD calibration** (reliability + Hosmer–Lemeshow), a **gains/KS masterscale**, **PSI** stability, and **out-of-time** (vintage) testing — auto-compiled into a [validation report](reports/validation_report.md).
 4. **IFRS 9 ECL** — a **three-stage Expected Credit Loss** engine (staging → lifetime PD term structure → `ECL = PD × LGD × EAD`).
-5. **Delivery** — an interactive **Streamlit dashboard** with a live scenario cockpit.
+5. **Delivery** — an interactive **Streamlit dashboard** with a live scenario cockpit, and **CI** running the test suite on every push.
 
 The project runs out-of-the-box on a documented **synthetic portfolio** and
 automatically upgrades to the real **Lending Club** dataset when you drop the
@@ -28,11 +29,12 @@ Kaggle file into `data/` (see [Using real data](#using-real-lending-club-data)).
 
 | Area | What's in here |
 |---|---|
-| **Credit scoring** | WoE/IV feature engineering, logistic scorecard, PDO points scaling, rating grades |
+| **Credit scoring** | WoE/IV feature engineering with monotonic binning, logistic scorecard, PDO points scaling, rating masterscale |
 | **Machine learning** | XGBoost with native categorical handling; champion/challenger benchmarking |
-| **Model validation** | KS, Gini, AUROC, PSI; train/test discipline; sign-checkable coefficients |
+| **Model validation** | KS/Gini/AUROC with bootstrap CIs, PD calibration (reliability + Hosmer–Lemeshow), gains/KS masterscale, PSI, **out-of-time** validation, auto-generated report |
+| **Explainability** | XGBoost native TreeSHAP feature attribution; leakage-aware feature selection |
 | **Regulatory / IFRS 9** | SICR staging (relative + absolute + DPD backstops), lifetime PD term structure, discounted ECL |
-| **Software engineering** | typed `src/` package, config-driven, 28 unit tests, persisted artifacts, no hard-coded paths |
+| **Software engineering** | typed `src/` package, config-driven, 37 unit tests + CI, persisted artifacts, no hard-coded paths |
 | **Data viz / delivery** | Streamlit multi-tab dashboard with live scenario stress testing (Plotly) |
 
 ## Pipeline
@@ -77,6 +79,12 @@ PSI(train, test) = 0.0006 indicates a stable model (< 0.10).*
 > this feature set; FICO adds little on top of the risk-priced interest rate
 > (multicollinearity).
 
+**Validation highlights** (full report: [`reports/validation_report.md`](reports/validation_report.md)):
+
+- **Calibration:** Hosmer–Lemeshow χ² = 8.9 (p = 0.35) — PDs are well calibrated, so they feed IFRS 9 ECL directly. Predicted vs observed default rate tracks tightly across all deciles.
+- **Uncertainty:** Gini = 0.415, 95% bootstrap CI **[0.403, 0.425]**.
+- **Out-of-time:** trained on 2007–2017 vintages, tested on 2018 → AUROC **0.704**, score PSI 0.030 (stable) — the model holds up on unseen future loans, not just a random split.
+
 **IFRS 9 ECL by stage:**
 
 | Stage | Loans | EAD | ECL | Coverage |
@@ -90,8 +98,8 @@ PSI(train, test) = 0.0006 indicates a stable model (< 0.10).*
 > construction) and switches to Lending Club automatically when the Kaggle file
 > is present. The figures above are the real-data run.
 
-![Model performance](reports/figures/model_performance.png)
-![Information Value](reports/figures/information_value.png)
+![Model performance](docs/model_performance.png)
+![Information Value](docs/information_value.png)
 
 ## Quickstart
 
@@ -134,15 +142,19 @@ credit_risk_model/
 │   ├── data.py          # synthetic portfolio generator (documented DGP)
 │   ├── lendingclub.py   # Lending Club → pipeline-schema adapter
 │   ├── datasets.py      # resolves real-vs-synthetic data source
-│   ├── woe.py           # WoE binning + Information Value
+│   ├── woe.py           # WoE binning (monotonic) + Information Value
 │   ├── metrics.py       # KS, Gini, AUROC, PSI + plots
 │   ├── scorecard.py     # logistic scorecard + PDO points scaling
 │   ├── gbm.py           # XGBoost challenger
+│   ├── explain.py       # XGBoost TreeSHAP feature attribution
+│   ├── validation.py    # calibration, gains/KS, bootstrap CIs, out-of-time
+│   ├── report.py        # auto-generated Markdown validation report
 │   ├── ecl.py           # IFRS 9 three-stage ECL engine
 │   └── pipeline.py      # orchestration + artifact persistence
 ├── scripts/             # generate_data.py, train.py
-├── app/dashboard.py     # Streamlit dashboard
-├── tests/               # 28 unit tests (WoE, metrics, scorecard, ECL, adapter)
+├── app/dashboard.py     # Streamlit dashboard (6 tabs incl. Validation)
+├── .github/workflows/   # CI: run the test suite on every push
+├── tests/               # 37 unit tests (WoE, metrics, scorecard, ECL, validation, adapter)
 ├── data/                # portfolio CSV / Lending Club file (git-ignored)
 ├── models/ · reports/   # generated artifacts (git-ignored)
 ├── requirements.txt · pyproject.toml
@@ -169,28 +181,33 @@ credit_risk_model/
 python -m unittest discover -s tests -t .
 ```
 
-28 tests cover WoE/IV, the discrimination metrics (including degenerate and
-perfect-separation cases), scorecard monotonicity and scaling, the IFRS 9
-staging rules and ECL identities, and the Lending Club field parsers.
+37 tests cover WoE/IV and monotonic binning, the discrimination metrics
+(including degenerate and perfect-separation cases), scorecard monotonicity and
+scaling, the validation suite (gains, calibration, Hosmer–Lemeshow, bootstrap
+CIs, out-of-time), the IFRS 9 staging rules and ECL identities, and the Lending
+Club field parsers. The same suite runs in CI on Python 3.11 and 3.12.
 
 ## Limitations & extensions
 
 Deliberately scoped as a portfolio project; the natural next steps mirror how a
 bank would harden it:
 
-- **Threshold calibration.** SICR thresholds are illustrative. On a real book
-  they would be calibrated per-segment (the Lending Club run lands ~47% in
+- **SICR threshold calibration.** SICR thresholds are illustrative. On a real
+  book they would be calibrated per-segment (the Lending Club run lands ~47% in
   Stage 2 because the absolute-PD backstop is conservative for a 20%-default
-  book) and validated against realised migration.
-- **Out-of-time validation.** Add a temporal split (train on older vintages,
-  test on newer) and monitor PSI over time, rather than a single random split.
+  book) and validated against realised rating migration.
 - **Forward-looking macro overlays.** IFRS 9 expects probability-weighted
   scenarios; the single `macro_pd_multiplier` slider is a placeholder for a
   base/upside/downside PD-macro model.
 - **LGD / EAD models.** LGD and EAD use rule-based assumptions here; both could
   be modelled (e.g. beta-regression LGD, CCF-based EAD).
-- **Calibration & reject inference.** Calibrate PDs (isotonic/Platt) and, for a
-  full origination scorecard, address reject inference.
+- **Reject inference.** For a full origination scorecard, extend beyond
+  accepted loans to correct selection bias.
+
+_Already implemented:_ monotonic WoE binning · bootstrap CIs · PD calibration
+(reliability + Hosmer–Lemeshow) · gains/KS masterscale · **out-of-time (vintage)
+validation** with score PSI · TreeSHAP explainability · auto-generated
+validation report · CI.
 
 ## License
 

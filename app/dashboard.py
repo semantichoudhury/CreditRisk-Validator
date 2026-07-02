@@ -23,7 +23,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from sklearn.metrics import roc_curve
 
-from credit_risk import config, ecl
+from credit_risk import config, ecl, validation
 from credit_risk.config import ECLParams
 from credit_risk.datasets import resolve_dataset
 from credit_risk.pipeline import load_artifacts, run_pipeline, save_artifacts
@@ -62,8 +62,9 @@ st.caption(
     f"default rate {df[bundle.spec.target].mean():.1%}"
 )
 
-tab_overview, tab_features, tab_perf, tab_scorecard, tab_ecl = st.tabs(
-    ["📊 Overview", "🔍 Feature Analysis", "🎯 Model Performance", "💳 Scorecard", "🏦 IFRS 9 ECL"]
+tab_overview, tab_features, tab_perf, tab_validation, tab_scorecard, tab_ecl = st.tabs(
+    ["📊 Overview", "🔍 Feature Analysis", "🎯 Model Performance", "🧪 Validation",
+     "💳 Scorecard", "🏦 IFRS 9 ECL"]
 )
 
 # ---------------------------------------------------------------------------
@@ -158,7 +159,61 @@ with tab_perf:
         st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------------------
-# 4. Scorecard + borrower scoring
+# 4. Validation (calibration, gains/KS, out-of-time)
+# ---------------------------------------------------------------------------
+with tab_validation:
+    y_all = df[bundle.spec.target].to_numpy()
+
+    if metrics:
+        ci = metrics["scorecard_ci"]
+        hl = metrics["hosmer_lemeshow"]
+        oot = metrics.get("out_of_time")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Gini (95% CI)", f"{ci['gini']['point']:.3f}",
+                  f"[{ci['gini']['ci_low']:.3f}, {ci['gini']['ci_high']:.3f}]")
+        c2.metric("Hosmer–Lemeshow p", f"{hl['p_value']:.3f}",
+                  "well calibrated" if hl["p_value"] > 0.05 else "recalibrate")
+        if oot:
+            c3.metric(f"Out-of-time AUROC ({oot['test_year']})", f"{oot['auroc']:.3f}",
+                      f"PSI {oot['score_psi']:.3f}")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("Calibration")
+        calib = validation.calibration_table(y_all, pd_sc)
+        fig = go.Figure()
+        fig.add_scatter(x=calib["predicted"], y=calib["observed"], mode="markers+lines",
+                        name="Model", line_color=ACCENT)
+        lim = float(max(calib["predicted"].max(), calib["observed"].max()))
+        fig.add_scatter(x=[0, lim], y=[0, lim], mode="lines", name="Perfect",
+                        line=dict(dash="dash", color="grey"))
+        fig.update_layout(xaxis_title="Predicted PD", yaxis_title="Observed default rate")
+        st.plotly_chart(fig, width="stretch")
+    with col2:
+        st.subheader("Rating masterscale")
+        ms = validation.rating_masterscale(rating, pd_sc, y_all)
+        fig = go.Figure()
+        fig.add_bar(x=ms["grade"], y=ms["predicted_pd"], name="Predicted PD", marker_color=ACCENT)
+        fig.add_bar(x=ms["grade"], y=ms["observed_dr"], name="Observed default", marker_color="#C44E52")
+        fig.update_layout(barmode="group", xaxis_title="Rating grade", yaxis_title="Default rate")
+        st.plotly_chart(fig, width="stretch")
+
+    st.subheader("Gains / KS by decile")
+    gains = validation.gains_table(y_all, pd_sc)
+    st.dataframe(
+        gains.style.format({"bad_rate": "{:.1%}", "cum_bad_rate": "{:.1%}",
+                            "cum_good_rate": "{:.1%}", "ks": "{:.3f}", "lift": "{:.2f}"}),
+        width="stretch",
+    )
+
+    if "vintage" in df.columns and df["vintage"].notna().any():
+        st.subheader("Score stability by vintage (PSI vs earliest)")
+        psi_v = validation.psi_by_vintage(score, df["vintage"])
+        st.dataframe(psi_v.style.format({"psi_vs_base": "{:.4f}"}), width="stretch")
+
+
+# ---------------------------------------------------------------------------
+# 5. Scorecard + borrower scoring
 # ---------------------------------------------------------------------------
 with tab_scorecard:
     st.subheader("Points scorecard")
@@ -191,7 +246,7 @@ with tab_scorecard:
         m3.metric("Rating grade", grade)
 
 # ---------------------------------------------------------------------------
-# 5. IFRS 9 ECL cockpit
+# 6. IFRS 9 ECL cockpit
 # ---------------------------------------------------------------------------
 with tab_ecl:
     st.subheader("Scenario assumptions")

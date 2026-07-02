@@ -59,9 +59,16 @@ class FeatureBinning:
 
 
 def _woe_table(labels: pd.Series, target: pd.Series) -> tuple[pd.DataFrame, dict, float]:
-    """Compute the WoE table, WoE map and IV for an already-binned feature."""
-    grouped = pd.DataFrame({"bin": labels.astype(str), "target": target.to_numpy()})
+    """Compute the WoE table, WoE map and IV for an already-binned feature.
+
+    Grouping is done on the *original* labels so that an ordered categorical from
+    ``pd.cut`` keeps its interval order (stringifying first would sort bins
+    lexicographically, e.g. "(8.7, 12.6]" after "(12.6, 18.1]"). Labels are cast
+    to ``str`` only afterwards, to match how :meth:`FeatureBinning.apply` keys them.
+    """
+    grouped = pd.DataFrame({"bin": labels, "target": target.to_numpy()})
     agg = grouped.groupby("bin", observed=True)["target"].agg(["count", "sum"])
+    agg.index = agg.index.astype(str)
     agg = agg.rename(columns={"count": "n", "sum": "bad"})
     agg["good"] = agg["n"] - agg["bad"]
 
@@ -79,13 +86,63 @@ def _woe_table(labels: pd.Series, target: pd.Series) -> tuple[pd.DataFrame, dict
     return agg.reset_index(), woe_map, iv
 
 
+def _bin_event_rates(series: pd.Series, y: pd.Series, edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return (event_rate, count) per bin defined by *edges*, in bin order."""
+    binned = pd.cut(series, bins=edges, include_lowest=True)
+    grouped = pd.DataFrame({"bin": binned, "y": y.to_numpy()}).groupby("bin", observed=False)["y"]
+    counts = grouped.count().to_numpy(dtype=float)
+    rates = grouped.mean().to_numpy(dtype=float)
+    return rates, counts
+
+
+def monotonic_edges(series: pd.Series, y: pd.Series, edges: np.ndarray, min_frac: float = 0.05) -> np.ndarray:
+    """Merge adjacent quantile bins until the event rate is monotonic and every
+    bin holds at least *min_frac* of the population.
+
+    A monotonic WoE trend is a standard scorecard requirement: it keeps the
+    relationship interpretable and the per-attribute points economically sensible.
+    """
+    edges = list(edges)
+    s = series.dropna()
+    y = y.loc[s.index]
+    rates, counts = _bin_event_rates(s, y, np.array(edges))
+    # Direction of the trend (rising or falling event rate across bins).
+    idx = np.arange(len(rates))
+    direction = 1.0 if np.corrcoef(idx, np.nan_to_num(rates))[0, 1] >= 0 else -1.0
+
+    while len(edges) > 2:
+        rates, counts = _bin_event_rates(s, y, np.array(edges))
+        total = counts.sum()
+
+        # 1) merge under-populated bins.
+        small = np.where(counts / total < min_frac)[0]
+        if len(small):
+            i = int(small[0])
+            drop = i + 1 if i == 0 else i  # remove the edge that fuses it with a neighbour
+            edges.pop(drop)
+            continue
+
+        # 2) merge the first pair that breaks monotonicity.
+        diffs = np.diff(rates) * direction
+        violations = np.where(diffs < 0)[0]
+        if len(violations):
+            edges.pop(int(violations[0]) + 1)
+            continue
+        break
+
+    return np.array(edges)
+
+
 class WoEEncoder:
     """Fit WoE bins on training data and transform any frame to WoE features."""
 
-    def __init__(self, numeric_features, categorical_features, n_bins: int = 8):
+    def __init__(self, numeric_features, categorical_features, n_bins: int = 8,
+                 monotonic: bool = True, min_bin_frac: float = 0.05):
         self.numeric_features = list(numeric_features)
         self.categorical_features = list(categorical_features)
         self.n_bins = n_bins
+        self.monotonic = monotonic
+        self.min_bin_frac = min_bin_frac
         self.bins_: dict[str, FeatureBinning] = {}
 
     def fit(self, X: pd.DataFrame, y: pd.Series) -> "WoEEncoder":
@@ -101,6 +158,8 @@ class WoEEncoder:
         quantiles = np.linspace(0, 1, self.n_bins + 1)
         edges = np.unique(np.quantile(series.dropna(), quantiles))
         edges[0], edges[-1] = -np.inf, np.inf
+        if self.monotonic and len(edges) > 3:
+            edges = monotonic_edges(series, y, edges, self.min_bin_frac)
         binned = pd.cut(series, bins=edges, include_lowest=True)
         table, woe_map, iv = _woe_table(binned, y)
         return FeatureBinning(
