@@ -23,3 +23,13 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Independent validation artifacts
+validation_artifacts/
+independent_validation_data/
+validator_config.json
+validator_integrated_config*.json
+validator_demo_config.json
+monitoring_handoff.json
+version_comparison.csv
+data/loan_portfolio.csv

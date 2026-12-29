@@ -1,3 +1,191 @@
+<!-- PORTFOLIO-EXTENSION-START -->
+# CreditRisk Validator AI
+
+### Independent Credit Risk Model Validation and Stress Testing
+
+**Portfolio project by Semanti Choudhury**
+
+- [GitHub Repository](https://github.com/semantichoudhury/CreditRisk-Validator)
+- [GitHub Profile](https://github.com/semantichoudhury)
+- [Complete Screenshot Gallery](docs/screenshots/GALLERY.md)
+
+## Overview
+
+CreditRisk Validator AI extends an existing credit risk modelling repository with a separate independent model validation framework.
+
+The framework evaluates developer and independent benchmark models on a common held-out dataset and generates statistical validation evidence, model risk findings, governance documentation and automated reports.
+
+## Original Portfolio Contributions
+
+- Independent data quality assessment
+- Target leakage screening and feature timing controls
+- Frozen training, validation and test partitions
+- Independent logistic regression benchmark
+- Independent HistGradientBoosting benchmark
+- Developer champion and challenger integration
+- ROC-AUC, Gini, KS and Brier score
+- Bootstrap confidence intervals
+- Probability calibration assessment
+- Feature and score stability analysis
+- Borrower segment analysis
+- Sensitivity analysis
+- Scenario-weighted illustrative ECL stress testing
+- Permutation-based explainability
+- Automated model risk findings
+- Findings review and remediation tracking
+- Model provenance and data fingerprints
+- Automated PDF validation reports
+- Interactive Streamlit dashboard
+- Optional local FastAPI service
+- Model version comparison
+- Aggregate RiskMonitor AI monitoring handoff
+- Automated unit tests
+
+## Dataset and Methodology
+
+- Dataset: Upstream synthetic credit risk portfolio; random holdout with vintage segment analysis
+- Total observations: 12,000
+- Dataset split: {'train': 7200, 'validation': 2400, 'test': 2400}
+- Split methodology: random
+- Validation run: 20261229T105513677822Z
+
+The developer algorithms are refitted using the same frozen training partition as the independent benchmarks.
+
+All four models are evaluated on identical held-out observations.
+
+## Actual Held-Out Model Performance
+
+| Model | Test N | AUC | Gini | KS | Brier |
+|---|---:|---:|---:|---:|---:|
+| Independent Logistic Regression | 2400 | 0.8230 | 0.6460 | 0.5415 | 0.0636 |
+| Independent HistGradientBoosting | 2400 | 0.8005 | 0.6010 | 0.4899 | 0.0659 |
+| Developer Logistic Scorecard | 2400 | 0.8305 | 0.6611 | 0.5292 | 0.0633 |
+| Developer XGBoost | 2400 | 0.8134 | 0.6268 | 0.4916 | 0.0648 |
+
+Model performance differs according to the selected predictors, methodology and probability calibration. Higher AUC alone does not establish model suitability.
+
+## Automated Validation Recommendation
+
+**CONDITIONAL REVIEW / REMEDIATION REQUIRED**
+
+- Total validation findings: 20
+- High-severity findings: 0
+
+Automated validation results require independent human review and do not represent formal production approval.
+
+## Dashboard Showcase
+
+### Executive Review
+
+![Executive Review](docs/screenshots/01-executive-review.png)
+
+### Model Benchmark Comparison
+
+![Model Benchmark Comparison](docs/screenshots/03-model-benchmark-comparison.png)
+
+### ECL Stress Testing
+
+![ECL Stress Testing](docs/screenshots/10-ecl-stress-testing.png)
+
+### Validation Findings
+
+![Validation Findings](docs/screenshots/12-validation-findings.png)
+
+[View the complete dashboard and report screenshot gallery](docs/screenshots/GALLERY.md)
+
+## Project Architecture
+
+Original developer pipeline
+
+Independent validation framework
+
+Aligned developer and benchmark model evaluation
+
+Risk findings and governance review
+
+Automated validation reporting
+
+Aggregate monitoring evidence handoff
+
+## Installation and Reproduction
+
+Use Python 3.12 in a separate environment.
+
+Install dependencies:
+
+\`\`\`bash
+python -m pip install -r requirements.txt
+python -m pip install -r requirements_validator.txt
+\`\`\`
+
+Generate the original synthetic dataset:
+
+\`\`\`bash
+python scripts/generate_data.py
+\`\`\`
+
+Configure the independent validator:
+
+\`\`\`bash
+python -m independent_validation.configure --data data/loan_portfolio.csv
+python -m independent_validation.run --config validator_config.json
+\`\`\`
+
+Inspect developer feature definitions:
+
+\`\`\`bash
+python export_upstream_developer.py --inspect-only
+\`\`\`
+
+After confirming feature timing and suitability:
+
+\`\`\`bash
+python export_upstream_developer.py --confirm-feature-timing
+python -m independent_validation.run --config validator_integrated_config.json
+\`\`\`
+
+Launch the dashboard:
+
+\`\`\`bash
+python -m streamlit run app/validator_dashboard.py --server.port 8503
+\`\`\`
+
+Run automated tests:
+
+\`\`\`bash
+python -m unittest discover -s tests -t . -v
+\`\`\`
+
+## Documentation
+
+- [Detailed Validator Documentation](VALIDATOR_README.md)
+- [Independent Validation Review](VALIDATION_REVIEW.md)
+- [Conceptual Soundness Template](VALIDATION_REVIEW_TEMPLATE.md)
+- [Complete Screenshot Gallery](docs/screenshots/GALLERY.md)
+
+## Limitations
+
+This project uses synthetic credit risk data and is not intended for production lending decisions.
+
+The project does not establish historical out-of-time performance or regulatory compliance.
+
+The ECL calculations use illustrative one-period assumptions, not a complete IFRS 9 lifetime impairment methodology.
+
+The model monitoring handoff is an aggregate export. Automatic ingestion into a separate monitoring application requires additional integration.
+
+No employer data, proprietary code or confidential thresholds are used.
+
+## Attribution
+
+Original developer repository:
+
+https://github.com/chenxi-bot21/credit-risk-model
+
+The original source, license and documentation are retained. This portfolio project adds the independent validation extension described above.
+<!-- PORTFOLIO-EXTENSION-END -->
+
+---
+
 # Credit Risk Modelling — PD Scorecard & IFRS 9 ECL
 
 <p>
